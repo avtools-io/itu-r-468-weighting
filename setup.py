@@ -10,7 +10,7 @@ with open(path.join(here, "README.md"), encoding="utf-8") as f:
 setup(
     name="itu-r-468-weighting",
     version="3.0.0",
-    description="ITU-R 468 circuit response, waveform weighting, and quasi-peak measurement",
+    description="ITU-R BS.468-4 audio noise weighting and quasi-peak metering",
     long_description=long_description,
     long_description_content_type="text/markdown",
     url="https://github.com/cinelexi/itu-r-468-weighting",

@@ -9,8 +9,9 @@ from ._circuit import normalized_gain
 def r468(
     *, frequency_hz: Union[int, float], reference_hz: int = 1000, unit: str = "db"
 ) -> float:
-    """Return the Figure 1a magnitude relative to 1000 Hz or 2000 Hz.
+    """Return the noise-weighting filter gain at a single frequency.
 
+    The gain is derived from Figure 1a and referenced to 1000 Hz or 2000 Hz.
     ``frequency_hz`` must be finite and nonnegative. ``unit`` is ``"db"``
     or ``"linear"`` (an amplitude multiplier). DC returns negative infinity
     in dB or zero in linear units. This is not a quasi-peak measurement.
