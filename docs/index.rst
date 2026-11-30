@@ -10,6 +10,7 @@ Welcome to itu-r-468-weighting's documentation!
    :maxdepth: 2
    :caption: Contents:
 
+   modules
 
 
 Indices and tables

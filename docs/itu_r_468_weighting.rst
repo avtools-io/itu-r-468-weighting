@@ -4,14 +4,6 @@ itu\_r\_468\_weighting package
 Submodules
 ----------
 
-itu\_r\_468\_weighting.constants module
----------------------------------------
-
-.. automodule:: itu_r_468_weighting.constants
-   :members:
-   :undoc-members:
-   :show-inheritance:
-
 itu\_r\_468\_weighting.filter module
 ------------------------------------
 
@@ -19,6 +11,22 @@ itu\_r\_468\_weighting.filter module
    :members:
    :undoc-members:
    :show-inheritance:
+
+
+Waveform filtering and quasi-peak metering
+------------------------------------------
+
+Install the ``audio`` extra to use these modules.
+
+.. autoclass:: itu_r_468_weighting.audio.WeightingFilter
+   :members:
+
+.. autoclass:: itu_r_468_weighting.meter.QuasiPeakMeter
+   :members:
+
+.. autoclass:: itu_r_468_weighting.meter.QuasiPeakReading
+
+.. autofunction:: itu_r_468_weighting.meter.measure_wav
 
 
 Module contents

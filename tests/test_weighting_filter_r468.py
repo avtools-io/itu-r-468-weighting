@@ -1,92 +1,100 @@
-from math import inf
+from decimal import Decimal, localcontext
+from math import inf, log10
 
+import mpmath
 import pytest
 
 from itu_r_468_weighting.filter import r468
 
-from .constants import GLOBAL_DB_TOLERANCE, ITU_R_468__FREQS_AND_EXP_VALS
+from .constants import ITU_TABLE, SMPTE_TABLE
 
 
-@pytest.mark.parametrize(
-    "start, end, khz_option, returns",
-    [
-        (1, 192000, "1khz", "db"),
-        (1, 192000, "1khz", "factor"),
-        (1, 192000, "2khz", "db"),
-        (1, 192000, "2khz", "factor"),
-    ],
-)
-def test_frequency_value_that_must_succeed(start, end, khz_option, returns):
-    for i in range(start, end + 1):
-        r468(i, khz_option, returns)
+def source_voltage(frequency_hz, mp):
+    """Independent direct circuit evaluator, not the generated polynomial."""
+    s = 2 * mp.j * mp.pi * frequency_hz
+    v = 1
+    i = mp.mpf(1) / 600
+    i += v * s * mp.mpf("31.47e-9")
+    v += i * s * mp.mpf(".02649")
+    i += v * s * mp.mpf("9.21e-9")
+    v += i / (s * mp.mpf("33.06e-9"))
+    i += v * s * mp.mpf("26.82e-9")
+    v += i * s * mp.mpf(".01288")
+    i += v * s * mp.mpf("13.85e-9")
+    return v + 600 * i
 
 
-@pytest.mark.parametrize(
-    "hz, khz_option, returns",
-    [
-        (-10, "1khz", "db"),
-        (-10, "1khz", "factor"),
-        (-10, "2khz", "db"),
-        (-10, "2khz", "factor"),
-    ],
-)
-def test_value_lt_0_that_must_raise_value_error(hz, khz_option, returns):
+@pytest.mark.parametrize("reference_hz", [1000, 2000])
+def test_circuit(reference_hz):
+    with mpmath.workdps(90):
+        frequencies = [row[0] for row in ITU_TABLE] + [5e-324, 1e-80, 1e80, 1.7e308]
+        frequencies += [10 ** (n / 24) for n in range(-24, 144)]
+        source_reference = source_voltage(reference_hz, mpmath)
+        for frequency in frequencies:
+            factor = abs(source_reference / source_voltage(frequency, mpmath))
+            assert r468(
+                frequency_hz=frequency, reference_hz=reference_hz, unit="linear"
+            ) == float(factor)
+            assert r468(frequency_hz=frequency, reference_hz=reference_hz) == float(
+                20 * mpmath.log10(factor)
+            )
+
+
+@pytest.mark.parametrize("reference_hz", [1000, 2000])
+def test_reference_and_dc(reference_hz):
+    assert r468(frequency_hz=reference_hz, reference_hz=reference_hz) == 0.0
+    assert (
+        r468(frequency_hz=reference_hz, reference_hz=reference_hz, unit="linear") == 1.0
+    )
+    assert r468(frequency_hz=0, reference_hz=reference_hz) == -inf
+    assert r468(frequency_hz=0, reference_hz=reference_hz, unit="linear") == 0.0
+    factor = r468(frequency_hz=6300, reference_hz=reference_hz, unit="linear")
+    assert 20 * log10(factor) == pytest.approx(
+        r468(frequency_hz=6300, reference_hz=reference_hz)
+    )
+
+
+def test_keyword_only_and_defaults():
+    with pytest.raises(TypeError):
+        r468(1000, "1khz", "db")
+    with pytest.raises(TypeError):
+        r468(frequency_hz=1000, khz_option="1khz", returns="db")
+    assert r468(frequency_hz=1000) == 0.0
+
+
+@pytest.mark.parametrize("frequency", [-1, inf, -inf, float("nan")])
+def test_invalid_frequency(frequency):
     with pytest.raises(ValueError):
-        r468(hz, khz_option, returns)
+        r468(frequency_hz=frequency)
+
+
+@pytest.mark.parametrize("frequency", [True, "1000", None, 1j])
+def test_invalid_type(frequency):
+    with pytest.raises(TypeError):
+        r468(frequency_hz=frequency)
 
 
 @pytest.mark.parametrize(
-    "hz, khz_option, returns",
-    [
-        (0, "1khz", "db"),
-        (0, "1khz", "factor"),
-        (0, "2khz", "db"),
-        (0, "2khz", "factor"),
-    ],
+    "options", [{"unit": "factor"}, {"reference_hz": "2khz"}, {"reference_hz": 6300}]
 )
-def test_hz_value_of_0_must_return_0(hz, khz_option, returns):
-    assert r468(hz, khz_option, returns) == 0.0
-
-
-@pytest.mark.parametrize(
-    "khz_option, returns",
-    [
-        # wrong khz_option, correct "returns" parameter
-        ("3khz", "db"),
-        (1, "db"),
-        (2.0, "db"),
-        ("3khz", "factor"),
-        (1, "factor"),
-        (2.0, "factor"),
-        # correct "khz_option", wrong "returns" parameter
-        ("1khz", "wrong_string_value"),
-        ("1khz", 123),
-        ("1khz", 1.23),
-        ("2khz", "wrong_string_value"),
-        ("2khz", 123),
-        ("2khz", 1.23),
-    ],
-)
-def test_wrong_options_that_must_raise_value_error(khz_option, returns):
+def test_invalid_options_at_dc(options):
     with pytest.raises(ValueError):
-        r468(1, khz_option, returns)
+        r468(frequency_hz=0, **options)
 
 
-@pytest.mark.parametrize("f", ITU_R_468__FREQS_AND_EXP_VALS)
-def test_r468__against_itu_r_468_1khz_value_specs(f):
-    assert (
-        abs(f.expected_db - r468(f.frequency_hz, f.khz_option, "db"))
-        <= GLOBAL_DB_TOLERANCE
+def test_decimal_context_does_not_leak_into_scalar_results():
+    nominal = r468(frequency_hz=6300)
+    with localcontext() as context:
+        context.prec = 9
+        assert r468(frequency_hz=6300) == nominal
+    assert nominal > float(Decimal("12.2"))  # not the trimmed meter model
+
+
+@pytest.mark.parametrize("hz, nominal, lower, upper", SMPTE_TABLE)
+def test_smpte_weighting_under_its_test_calibration(hz, nominal, lower, upper):
+    adjusted = (
+        r468(frequency_hz=hz, reference_hz=2000)
+        - r468(frequency_hz=6300, reference_hz=2000)
+        + 6.6
     )
-
-
-@pytest.mark.parametrize("f", ITU_R_468__FREQS_AND_EXP_VALS)
-def test_r468__against_itu_r_468_1khz_value_specs_tolerances(f):
-    assert (
-        round(f.expected_db - r468(f.frequency_hz, f.khz_option, "db"), 1)
-        >= f.lower_tolerance
-    )
-    assert (
-        round(f.expected_db - r468(f.frequency_hz, f.khz_option, "db"), 1)
-        <= f.upper_tolerance
-    )
+    assert lower <= adjusted - nominal <= upper
