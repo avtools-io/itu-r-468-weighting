@@ -3,7 +3,7 @@ from os import path
 from setuptools import find_packages, setup
 
 here = path.abspath(path.dirname(__file__))
-version = "3.0.0"
+version = "3.0.1"
 repository = "https://github.com/avtools-io/itu-r-468-weighting"
 tag = f"v{version}"
 
