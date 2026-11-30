@@ -1,10 +1,9 @@
 import wave
+from array import array
 from math import ceil, pi, sqrt
 
+import numpy as np
 import pytest
-
-np = pytest.importorskip("numpy")
-pytest.importorskip("scipy")
 
 from itu_r_468_weighting.audio import WeightingFilter, _FrontEnd, _response
 from itu_r_468_weighting.meter import QuasiPeakMeter, _pcm_samples, measure_wav
@@ -27,7 +26,15 @@ REPEATED = ((2, 0.43, 0.53), (10, 0.72, 0.82), (100, 0.94, 1.00))
 
 def response(fs, mode, f):
     front = _FrontEnd(fs, mode)
-    return _response(front.branches, front.internal_rate_hz, front.factor, f)
+    return np.array(
+        _response(
+            front.sections,
+            front.internal_rate_hz,
+            front.factor,
+            f,
+            cascade=front.cascade,
+        )
+    )
 
 
 def analog_voltage(f):
@@ -56,11 +63,9 @@ def test_weighted_table(fs):
             assert lower <= error <= upper
 
 
-@pytest.mark.parametrize("fs", RATES)
+@pytest.mark.parametrize("fs", RATES[1:])
 def test_unweighted_mask_sweep_in_representable_band(fs):
-    # At 44.1 kHz the source's anti-imaging transition falls inside the
-    # 22.4 kHz mask edge. Qualify only through 20 kHz at this rate.
-    upper_test_hz = 20000 if fs == 44100 else min(fs / 2 - 1, 100000)
+    upper_test_hz = min(fs / 2 - 1, 100000)
     f = np.unique(
         np.r_[
             np.geomspace(1, upper_test_hz, 3000),
@@ -91,6 +96,16 @@ def test_published_waveform_gain_and_phase(fs):
     ref = abs(analog_voltage(1000)) / analog_voltage(f)
     digital = response(fs, "published", f) * np.exp(2j * pi * f * 64 / fs)
     np.testing.assert_allclose(digital / ref, 1, atol=2e-4, rtol=0)
+    weighting = WeightingFilter(sample_rate_hz=fs)
+    lo, hi = weighting.verified_band_hz
+    assert (lo, hi) == (f[0], f[-1])
+    # Public downsampled impulse response includes every alias and the
+    # actual decimation phase; compare its DTFT, not the internal design.
+    impulse = [1.0] + [0.0] * 4095
+    y = np.asarray(weighting.process(samples=impulse))
+    measured = np.exp(-2j * pi * np.outer(f, np.arange(len(y))) / fs) @ y
+    measured *= np.exp(2j * pi * f * 64 / fs)
+    np.testing.assert_allclose(measured / ref, 1, atol=2e-4, rtol=0)
 
 
 def test_waveform_transient_against_analog_bandlimited_reference():
@@ -134,25 +149,32 @@ def test_bursts_calibration_and_overswing(fs):
     target = 0.8 * 0.775 * 10 ** (scale_high / 20)
     attenuation = 20
     gain = target * 10 ** (attenuation / 20) / read(fs, steady).amplitude
-    reference = read(fs, steady * gain, attenuation_db=attenuation).amplitude
+    reference = read(fs, steady * gain, attenuation_db=attenuation).indication_amplitude
     assert reference == pytest.approx(target, abs=1e-12)
     for milliseconds, lower, upper in SINGLE:
         burst = tone(fs, milliseconds / 1000)
         burst = np.pad(burst, (0, fs))  # include post-burst maximum
-        measured = read(fs, gain * burst, attenuation_db=attenuation).amplitude
+        measured = read(
+            fs, gain * burst, attenuation_db=attenuation
+        ).indication_amplitude
         assert lower <= measured / reference <= upper
         # Second procedure: reduce attenuation to restore the indication.
         adjusted = attenuation + 20 * np.log10(measured / reference)
         assert read(
             fs, gain * burst, attenuation_db=adjusted
-        ).amplitude == pytest.approx(reference, abs=1e-12)
+        ).indication_amplitude == pytest.approx(reference, abs=1e-12)
         assert lower <= 10 ** ((adjusted - attenuation) / 20) <= upper
     t = np.arange(fs * 4)
     for count, lower, upper in REPEATED:
         phase = (t * count % fs) / (count * fs)
         train = np.where(phase < 0.005, np.sin(2 * pi * 5000 * phase), 0)
-        reading = read(fs, gain * train, tail=True, attenuation_db=attenuation)
-        assert lower <= reading.amplitude / reference <= upper
+        # With a linear attenuator ahead of a positively homogeneous
+        # detector, the ratio is invariant at every range. Exercise both
+        # endpoints and the nominal setting through the real processing path.
+        for range_db in (0, attenuation, 120):
+            signal = gain * train * 10 ** ((range_db - attenuation) / 20)
+            reading = read(fs, signal, tail=True, attenuation_db=range_db)
+            assert lower <= reading.indication_amplitude / reference <= upper
     calibrated = 0.775 * sqrt(2) * tone(fs, 4, 1000)
     result = read(fs, calibrated)
     assert result.unit == "dBqps"
@@ -169,14 +191,21 @@ def test_overload_scaling_and_reversibility(fs):
     for range_db in (0, 20):
         for input_drop_db in (0, 5, 10, 15, 20, -21):
             samples = full_scale * 10 ** ((range_db - input_drop_db) / 20)
-            indication = read(fs, samples, attenuation_db=range_db).level_db
+            indication = read(fs, samples, attenuation_db=range_db).indication_db
             assert abs(indication - scale_high + input_drop_db) <= 1
-    t = np.arange(fs) / fs
-    pulses = np.where(np.remainder(t * 100, 1) < 0.1, 1.0, 0.0)
-    positive = read(fs, pulses, weighting="unweighted")
-    negative = read(fs, -pulses, weighting="unweighted")
+    if fs < 48000:
+        with pytest.raises(ValueError, match="at least 48000"):
+            read(fs, [0], weighting="unweighted")
+        return
+    t = np.arange(fs)
+    pulses = ((t * 100 % fs) * 10 < fs).astype(float)
+    target = 0.8 * scale_amplitude
+    pulses *= target / read(fs, pulses, weighting="unweighted", tail=True).amplitude
+    positive = read(fs, pulses, weighting="unweighted", tail=True)
+    negative = read(fs, -pulses, weighting="unweighted", tail=True)
+    assert positive.indication_amplitude == pytest.approx(target, abs=1e-12)
     assert "unweighted" in positive.unit
-    assert abs(positive.level_db - negative.level_db) <= 0.5
+    assert abs(positive.indication_db - negative.indication_db) <= 0.5
 
 
 def test_wav_channels_volts_and_tail(tmp_path):
@@ -208,5 +237,81 @@ def test_wav_channels_volts_and_tail(tmp_path):
 def test_pcm_signed_24_bit():
     data = bytes.fromhex("000080 ffffff 000000 ffff7f")
     np.testing.assert_array_equal(
-        _pcm_samples(data, 3, 2), [[-1, -(2**-23)], [0, 1 - 2**-23]]
+        _pcm_samples(data, 3, 2), [[-1, 0], [-(2**-23), 1 - 2**-23]]
     )
+
+
+def test_virtual_attenuation_and_optional_trace():
+    fs = 48000
+    samples = array("d", tone(fs, 0.05))
+    full = QuasiPeakMeter(sample_rate_hz=fs, volts_per_full_scale=2)
+    attenuated = QuasiPeakMeter(
+        sample_rate_hz=fs, volts_per_full_scale=2, attenuation_db=20
+    )
+    trace = full.process(samples=samples)
+    assert isinstance(trace, array)
+    assert max(trace) == full.reading.indication_amplitude
+    assert attenuated.process(samples=samples, return_trace=False) is None
+    assert full.finish().level_db == pytest.approx(
+        attenuated.finish().level_db, abs=1e-10
+    )
+    assert full.reading.amplitude == pytest.approx(attenuated.reading.amplitude)
+    assert attenuated.reading.indication_db == pytest.approx(
+        full.reading.indication_db - 20
+    )
+
+
+@pytest.mark.parametrize("remove", [99, 100, 200])
+def test_rejects_truncated_wav(tmp_path, remove):
+    path = tmp_path / "broken.wav"
+    with wave.open(str(path), "wb") as wav:
+        wav.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+        wav.writeframes(bytes(200))
+    path.write_bytes(path.read_bytes()[:-remove])
+    with pytest.raises(wave.Error, match="partial PCM frame|declared frame count"):
+        measure_wav(path=path)
+
+
+@pytest.mark.parametrize("fs", RATES)
+def test_weighted_mask_with_explicit_anchor_alignment(fs):
+    # Diagnostic, not a claim about how ITU resolves the difference between
+    # the theoretical Fig. 1a center and the printed 6.3 kHz table anchor.
+    points = [31.5, 100, 1000, 5000, 6300, 20000, 31500]
+    upper_hz = 31500 if fs >= 96000 else 20000
+    frequencies = np.unique(
+        np.r_[np.geomspace(31.5, upper_hz, 2000), [f for f in points if f <= upper_hz]]
+    )
+    actual = response(fs, "meter", frequencies)
+    nominal = analog_voltage(6300) / analog_voltage(frequencies)
+    error = 20 * np.log10(abs(actual / nominal)) - 12.2
+    tolerance = np.interp(
+        np.log(frequencies), np.log(points), [2, 1, 0.5, 0.5, 0, 2, 2.8]
+    )
+    lower = np.where(frequencies > 20000, -np.inf, -tolerance)
+    # Exclude only the zero-width anchor, checked independently in Table 1.
+    valid = frequencies != 6300
+    assert np.all(error[valid] >= lower[valid])
+    assert np.all(error[valid] <= tolerance[valid])
+
+
+@pytest.mark.parametrize(
+    "width, data, expected",
+    [
+        (1, "00 80 ff", [-1, 0, 127 / 128]),
+        (2, "0080 0000 ff7f", [-1, 0, 32767 / 32768]),
+        (4, "00000080 00000000 ffffff7f", [-1, 0, 2147483647 / 2147483648]),
+    ],
+)
+def test_pcm_formats(width, data, expected):
+    assert list(_pcm_samples(bytes.fromhex(data), width, 1)[0]) == expected
+
+
+def test_rejected_sample_block_does_not_advance_state():
+    first = WeightingFilter(sample_rate_hz=48000)
+    second = WeightingFilter(sample_rate_hz=48000)
+    samples = array("d", [1, 0, 0] * 30)
+    assert first.process(samples=[]) == array("d")
+    with pytest.raises(ValueError, match="finite"):
+        first.process(samples=[0.1, float("nan"), 0.2])
+    assert first.process(samples=samples) == second.process(samples=samples)
+    assert WeightingFilter(sample_rate_hz=88200).verified_band_hz is None

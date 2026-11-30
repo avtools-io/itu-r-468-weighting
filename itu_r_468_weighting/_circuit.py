@@ -4,16 +4,18 @@ from decimal import Context, Decimal, localcontext
 from fractions import Fraction
 from functools import lru_cache
 
-CAPACITOR_NF = "33.06"
+# Parse the printed decimal directly to preserve the exact nominal value.
+FIGURE_1A_SERIES_CAPACITANCE_NF = "33.06"
 # More digits than the working precision of the scalar evaluator.
 _PI = Decimal(
     "3.141592653589793238462643383279502884197169399375105820974944592307816406286208998628"
 )
 _CONTEXT = Context(prec=64)
+_LOG_CONTEXT = Context(prec=36)
 
 
 @lru_cache(maxsize=32)
-def denominator(capacitor_nf=CAPACITOR_NF):
+def denominator(capacitor_nf=FIGURE_1A_SERIES_CAPACITANCE_NF):
     """Exact ascending coefficients of D(s) in H(s)=K*s/D(s), with D(0)=1."""
     voltage = {0: Fraction(1)}
     current = {0: Fraction(1, 600)}
@@ -67,9 +69,9 @@ def normalized_gain(frequency, reference_hz, unit):
         power = (
             ratio
             * ratio
-            * _reference_power(reference_hz, CAPACITOR_NF)
-            / _denominator_power(frequency, CAPACITOR_NF)
+            * _reference_power(reference_hz, FIGURE_1A_SERIES_CAPACITANCE_NF)
+            / _denominator_power(frequency, FIGURE_1A_SERIES_CAPACITANCE_NF)
         )
         if unit == "db":
-            return float(10 * power.log10())
+            return float(10 * power.log10(context=_LOG_CONTEXT))
         return float(power.sqrt())

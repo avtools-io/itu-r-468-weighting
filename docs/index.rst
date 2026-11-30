@@ -11,6 +11,7 @@ Welcome to itu-r-468-weighting's documentation!
    :caption: Contents:
 
    modules
+   verification
 
 
 Indices and tables

@@ -1,6 +1,6 @@
 from os import path
 
-from setuptools import find_packages, setup
+from setuptools import Extension, find_packages, setup
 
 here = path.abspath(path.dirname(__file__))
 
@@ -27,5 +27,11 @@ setup(
     keywords="ITU-R BS.468-4 SMPTE RP 2054:2010 noise weighting filter",
     packages=find_packages(exclude=["tests"]),
     python_requires=">=3.9",
-    extras_require={"audio": ["numpy>=1.21", "scipy>=1.7"]},
+    ext_modules=[
+        Extension(
+            "itu_r_468_weighting._native",
+            ["itu_r_468_weighting/_native.c"],
+            optional=True,
+        )
+    ],
 )

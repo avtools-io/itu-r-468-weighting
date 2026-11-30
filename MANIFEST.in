@@ -1,2 +1,2 @@
 recursive-include tests *.py
-include requirements_dev.txt
+include requirements_dev.txt benchmark.py

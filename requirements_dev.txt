@@ -8,7 +8,6 @@ mpmath
 numpy
 pytest
 pytest-cov
-scipy
 sphinx
 twine
 wheel
