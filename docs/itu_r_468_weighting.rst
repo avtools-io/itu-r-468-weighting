@@ -16,8 +16,7 @@ itu\_r\_468\_weighting.filter module
 Waveform filtering and quasi-peak metering
 ------------------------------------------
 
-These modules use the bundled C extension. Install a wheel that includes it
-or build the package from source with a C compiler.
+These modules use only the Python standard library.
 
 .. autoclass:: itu_r_468_weighting.audio.WeightingFilter
    :members:

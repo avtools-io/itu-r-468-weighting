@@ -1,25 +1,18 @@
-"""Causal waveform filtering using the bundled streaming DSP extension."""
+"""Causal waveform filtering using only the Python standard library."""
 
 from array import array
 from cmath import exp as cexp
 from functools import lru_cache
-from math import ceil, pi, sin, sqrt, tan
+from math import ceil, fsum, pi, sin, sqrt, tan
 
 from ._circuit import FIGURE_1A_SERIES_CAPACITANCE_NF, denominator
-
-try:
-    from . import _native
-except ImportError as exc:
-    raise ImportError(
-        "waveform processing requires the bundled extension; install a wheel "
-        "with the extension or build the package with a C compiler"
-    ) from exc
+from ._dsp import Stream
 
 _MIN_RATE = 44100
 _MAX_RATE = 192000
 _VERIFIED_RATES = (44100, 48000, 96000, 192000)
-_WIDTH = _native.HISTORY_WIDTH
-_INTERPOLATION_DELAY = _WIDTH // 2
+_INTERPOLATION_DELAY = 64
+_WIDTH = 2 * _INTERPOLATION_DELAY + 1
 
 
 def _check_rate(sample_rate_hz):
@@ -29,7 +22,10 @@ def _check_rate(sample_rate_hz):
 
 def _samples(samples):
     if not isinstance(samples, array) or samples.typecode != "d":
-        if isinstance(samples, (bytes, bytearray, str)) or getattr(samples, "ndim", 1) != 1:
+        if (
+            isinstance(samples, (bytes, bytearray, str))
+            or getattr(samples, "ndim", 1) != 1
+        ):
             raise ValueError("samples must be a one-dimensional stream of real numbers")
         try:
             samples = array("d", samples)
@@ -135,12 +131,11 @@ def _interpolation(factor):
         taps.append(sinc * _i0(10 * sqrt(1 - ((i - center) / center) ** 2)))
     gain = factor / sum(taps)
     taps = tuple(gain * tap for tap in taps)
-    packed = array("d")
+    phases = []
     for phase in range(factor):
         part = taps[phase::factor]
-        packed.extend(part)
-        packed.extend([0] * (_WIDTH - len(part)))
-    return taps, packed
+        phases.append((0.0,) * (_WIDTH - len(part)) + part[::-1])
+    return taps, tuple(phases)
 
 
 def _response(sections, rate, factor, frequencies, *, cascade=False):
@@ -199,7 +194,7 @@ def _design(rate, factor, mode):
         )
         for i, section in enumerate(sections)
     )
-    return sections, array("d", (x for row in zip(*sections) for x in row))
+    return sections, tuple(zip(*sections))
 
 
 class _FrontEnd:
@@ -207,38 +202,53 @@ class _FrontEnd:
         _check_rate(sample_rate_hz)
         if mode == "unweighted" and sample_rate_hz < 48000:
             raise ValueError("unweighted measurements require at least 48000 Hz")
-        self.factor = ceil(384000 / sample_rate_hz)
+        # The waveform path retains a higher analog-model rate for its phase
+        # error budget. The detector uses a separately verified lower rate.
+        minimum_internal_rate = 384000 if mode == "published" else 192000
+        self.factor = ceil(minimum_internal_rate / sample_rate_hz)
         self.internal_rate_hz = self.factor * sample_rate_hz
         self.cascade = mode == "unweighted"
-        self.sections, self._coefficients = _design(
-            self.internal_rate_hz, self.factor, mode
-        )
-        _, self._taps = _interpolation(self.factor)
-        self._state = array("d", [0]) * (2 * _WIDTH + 2 * len(self.sections) + 3)
+        self.sections, coefficients = _design(self.internal_rate_hz, self.factor, mode)
+        _, phases = _interpolation(self.factor)
+        self._stream = Stream(phases, coefficients, cascade=self.cascade)
 
-    def process(self, samples, *, detector=None, trace=True, trace_gain=1.0):
-        if detector is None:
-            mode, size = 0, len(samples)
-        elif trace:
-            mode, size = 1, len(samples) * self.factor
-        else:
-            mode, size = 2, 0
-        output = array("d", [0]) * size
-        peak = _native.run(
-            samples,
-            self._taps,
-            self._coefficients,
-            self._state,
-            output,
-            self.factor,
-            _WIDTH,
-            len(self.sections),
-            mode,
-            self.cascade,
-            *(detector or (0.0, 0.0, 0.0, 1.0)),
-            trace_gain
+    def process(self, samples, **options):
+        return self._stream.process(samples, **options)
+
+
+@lru_cache(maxsize=16)
+def _waveform_design(sample_rate_hz):
+    """Fold interpolation, weighting and decimation into one input-rate filter."""
+    front = _FrontEnd(sample_rate_hz, "published")
+    all_pole = []
+    denominator = [1.0]
+    for _, _, _, a1, a2 in front.sections:
+        if not (a1 or a2):
+            continue
+        # The downsampled branch poles are the original poles raised to L.
+        # The sum of the two powers follows the characteristic recurrence.
+        previous, current = 2, -a1
+        for _ in range(1, front.factor):
+            previous, current = current, -a1 * current - a2 * previous
+        a1_low, a2_low = -current, a2**front.factor
+        all_pole.append((1.0, 0.0, 0.0, a1_low, a2_low))
+        expanded = [0.0] * (len(denominator) + 2)
+        for i, value in enumerate(denominator):
+            expanded[i] += value
+            expanded[i + 1] += a1_low * value
+            expanded[i + 2] += a2_low * value
+        denominator = expanded
+    # Apply the common denominator to the original downsampled impulse.
+    # There is no numerator beyond the FIR support plus the denominator order.
+    count = _WIDTH + len(denominator) - 1
+    impulse, _ = front.process([1.0] + [0.0] * (count - 1))
+    numerator = tuple(
+        fsum(
+            denominator[k] * impulse[i - k] for k in range(min(i + 1, len(denominator)))
         )
-        return output, peak
+        for i in range(count)
+    )
+    return (numerator[::-1],), tuple(zip(*all_pole))
 
 
 class WeightingFilter:
@@ -250,7 +260,9 @@ class WeightingFilter:
     """
 
     def __init__(self, *, sample_rate_hz: int):
-        self._front_end = _FrontEnd(sample_rate_hz, "published")
+        _check_rate(sample_rate_hz)
+        phases, coefficients = _waveform_design(sample_rate_hz)
+        self._stream = Stream(phases, coefficients, cascade=True)
         self.verified_band_hz = (
             (31.5, min(31500, 0.42 * sample_rate_hz))
             if sample_rate_hz in _VERIFIED_RATES
@@ -259,4 +271,4 @@ class WeightingFilter:
 
     def process(self, *, samples):
         """Return weighted samples as an ``array('d')``, retaining state."""
-        return self._front_end.process(_samples(samples))[0]
+        return self._stream.process(_samples(samples))[0]

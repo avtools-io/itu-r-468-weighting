@@ -5,9 +5,11 @@ import wave
 from array import array
 from dataclasses import dataclass
 from functools import lru_cache
-from math import exp, expm1, inf, isfinite, log10, pi, sin, sqrt
+from itertools import chain, repeat
+from math import exp, expm1, gcd, inf, isfinite, log10, pi, sin, sqrt
 from os import fsdecode
 
+from ._dsp import detect
 from .audio import _check_rate, _FrontEnd, _samples
 
 _REFERENCE_V_RMS = 0.775
@@ -29,18 +31,25 @@ def _ballistics(rate, attenuation):
 def _calibration(sample_rate_hz, mode):
     front = _FrontEnd(sample_rate_hz, mode)
     detector = _ballistics(front.internal_rate_hz, 1)
-    # Integer phase avoids large trig arguments and gives exactly the same
-    # sampled steady tone every second. Discard startup before reading.
+    # Warm only the linear front end, then reuse its steady-state 1 kHz
+    # period for detector calibration. The input phase pattern repeats exactly.
+    period = sample_rate_hz // gcd(sample_rate_hz, 1000)
     tone = array(
         "d",
         (
             sqrt(2) * sin(2 * pi * (1000 * i % sample_rate_hz) / sample_rate_hz)
-            for i in range(sample_rate_hz)
+            for i in range(period)
         ),
     )
-    for _ in range(6):
-        _, peak = front.process(tone, detector=detector, trace=False)
-    return 1 / peak
+    front.process(tone * (sample_rate_hz // period))
+    cycle, _ = front.process(tone, oversampled=True)
+    state = [0.0, 0.0]
+    detect(
+        chain.from_iterable(repeat(cycle, 5 * sample_rate_hz // period)),
+        state,
+        detector,
+    )
+    return 1 / detect(cycle, state, detector)
 
 
 @dataclass(frozen=True)

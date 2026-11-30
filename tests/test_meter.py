@@ -315,3 +315,19 @@ def test_rejected_sample_block_does_not_advance_state():
         first.process(samples=[0.1, float("nan"), 0.2])
     assert first.process(samples=samples) == second.process(samples=samples)
     assert WeightingFilter(sample_rate_hz=88200).verified_band_hz is None
+
+
+@pytest.mark.parametrize("fs", [*RATES, 88200])
+def test_input_rate_filter_matches_oversampled_reference(fs):
+    t = np.arange(640) / fs
+    samples = array(
+        "d", np.sin(2 * pi * 440 * t) + 0.2 * np.cos(2 * pi * 0.48 * fs * t)
+    )
+    reference = _FrontEnd(fs, "published").process(samples)[0]
+    waveform = WeightingFilter(sample_rate_hz=fs)
+    actual = waveform.process(samples=samples[:23]) + waveform.process(
+        samples=samples[23:]
+    )
+    # The different arithmetic order affects cancellation when the poles are
+    # closest to unity (192 kHz). This bounds numerical error, not mask error.
+    np.testing.assert_allclose(actual, reference, rtol=0, atol=2e-11)

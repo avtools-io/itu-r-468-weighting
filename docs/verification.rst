@@ -57,61 +57,53 @@ sample rates are not individually qualified.
 Performance
 -----------
 
-``python benchmark.py`` uses only standard-library modules and the installed
+``python benchmark.py`` uses only the standard library and the installed
 package. It reports medians of five runs, with input generation outside the
-STREAMING timings. The figures below compare PR #63 before the review fixes
-(``e6a91b7``, NumPy/SciPy backend) with the bundled C backend on Apple Silicon,
-CPython 3.12.9, at 48 kHz. Times are milliseconds per operation; stream
-operations process one second of input. WAV timing includes both post-rolls.
+streaming timings. These results are from Apple Silicon, CPython 3.12.9,
+at 48 kHz. Times are milliseconds per operation; stream operations process
+one second of input. WAV timing includes both post-rolls.
 
-.. list-table:: Local benchmark
+.. list-table:: Pure-Python benchmark
    :header-rows: 1
 
    * - Operation
-     - Before (ms)
-     - After (ms)
+     - Time (ms)
    * - Scalar dB lookup
-     - 0.0541
-     - 0.0294
+     - 0.0307
    * - Scalar linear lookup
-     - 0.0066
-     - 0.0067
+     - 0.0070
    * - Scalar sweep, 1024 frequencies
-     - 56.04
-     - 31.80
+     - 32.32
    * - Waveform setup, warm
-     - 0.0037
-     - 0.0009
+     - 0.0023
    * - Waveform, one block
-     - 20.43
-     - 17.87
+     - 59.06
    * - Waveform, 256-frame blocks
-     - 50.61
-     - 17.62
+     - 59.21
    * - Meter setup, calibration uncached
-     - 394.91
-     - 129.26
+     - 244.51
    * - Meter setup, warm
-     - 0.0042
-     - 0.0013
+     - 0.0018
    * - Weighted meter, with trace
-     - 65.27
-     - 20.07
+     - 198.15
    * - Weighted meter, summary only
-     - 66.57¹
-     - 19.90
+     - 189.26
    * - Unweighted meter, summary only
-     - 58.21¹
-     - 22.03
+     - 222.82
    * - Stereo 16-bit WAV with tail
-     - 520.88
-     - 166.79
+     - 797.51
 
-¹ The old meter always built the trace, even when the caller only needed a
-summary. Its best available path is used in the comparison.
+The waveform path folds the oversampled filter into an equivalent
+input-rate filter. Metering still oversamples; its internal rate is at least
+192 kHz, verified separately from the published waveform model. Both use the
+same block processor, and filter coefficients and delays are stored separately
+by field. The summary path does not allocate an indicator trace. Calibration
+reuses one period of the settled 1 kHz front-end output rather than filtering
+several seconds of repeated samples. Python 3.12 and newer use the standard
+library's ``math.sumprod`` for FIR dot products; older Python versions use
+``sum`` and ``map``.
 
-The DSP kernel uses contiguous channel buffers and structure-of-arrays
-storage for filter coefficients and state. One processing loop handles
-waveform output, indicator traces and summary-only metering. The summary
-path does not allocate an oversampled trace. The scalar API retains high
-precision; it is still slower than the original 2.x float implementation.
+These changes keep processing faster than real time on the test machine, but
+are slower than the previous compiled implementation (about 18 ms per second
+of waveform and 20 ms per second of weighted meter input on the same machine).
+The scalar API retains its high-precision decimal calculation.

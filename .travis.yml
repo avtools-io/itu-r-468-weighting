@@ -4,7 +4,6 @@ python:
   - '3.12'
 install:
   - pip install -r requirements_dev.txt
-  - pip install -e .
 script:
   - coverage run -m pytest
   - coverage report

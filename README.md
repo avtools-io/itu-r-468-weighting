@@ -2,7 +2,7 @@
 
 A Python implementation of the ITU-R BS.468-4 audio noise-weighting filter. It models the analog weighting network specified by ITU and reproduces its gain and phase response when filtering digital audio. An optional quasi-peak meter applies the weighting and measures noise levels from audio streams or WAV files.
 
-Use `r468()` to look up the filter gain at a single frequency without NumPy or SciPy. The audio paths use a bundled C extension, with no third-party runtime dependencies. Use a wheel with the extension or install from source with a C compiler. The scalar API also works without the extension.
+Use `r468()` to look up the filter gain at a single frequency. The scalar response, waveform filter, and quasi-peak meter are all implemented in pure Python using only the standard library. No compiler or third-party packages are needed at runtime.
 
 ```sh
 pip install itu-r-468-weighting
@@ -48,7 +48,7 @@ peak = meter.finish()                         # includes the post-input response
 channels = measure_wav(path="recording.wav", volts_per_full_scale=2.0)
 ```
 
-- `WeightingFilter` is a causal digital model of the **published analog network**. It uses the network’s impulse response to reproduce both gain and phase. It retains state between calls and returns one sample per input sample. Its interpolator adds 64 input samples of latency; pass in zeros to read the remaining response. `verified_band_hz` gives the band exercised by the filter verification at the tested rates; near Nyquist the reconstruction filter changes the response.
+- `WeightingFilter` is a causal digital model of the **published analog network**. It uses the network’s impulse response to reproduce both gain and phase. It retains state between calls and returns one sample per input sample. The input-rate implementation folds oversampling and downsampling into equivalent coefficients and retains the 64-sample delay of the original interpolation filter. Pass in zeros to read the remaining response. `verified_band_hz` gives the band exercised by the filter verification at the tested rates; near Nyquist the reconstruction filter changes the response.
 - `QuasiPeakMeter` uses a separately **calibrated weighting filter**. It implements the capacitor adjustment described in Figure 1a to target +12.2 dB at 6.3 kHz. Its rectifier and reading-device time constants are implementation choices, not values mandated by ITU. `process()` returns the oversampled indicator trace as an `array('d')`; `trace_sample_rate_hz` gives its rate. Pass `return_trace=False` when you need only the maximum. `finish()` processes three seconds of silence before reporting the maximum indication.
 - `weighting="unweighted"` uses a distinct bandwidth-limited path based on Annex 2 rather than bypassing all filtering. This mode requires at least 48 kHz. `attenuation_db` selects a virtual meter range: use `indication_amplitude` / `indication_db` to read the virtual scale, and `amplitude` / `level_db` for the input-referred measurement.
 - `measure_wav()` accepts 8-, 16-, 24-, or 32-bit integer PCM supported by Python's `wave` module and returns one result per channel. Truncated data and partial PCM frames raise `wave.Error`. No downmix is applied. `volts_per_full_scale` is the voltage at a sample value of +1; omit it for a digital-relative result (0 dB for a unit-RMS calibrated tone). Only calibrated weighted voltage readings are called **dBqps**. For input samples already in volts, pass `volts_per_full_scale=1.0`.
@@ -59,4 +59,4 @@ The tests exercise 44.1, 48, 96 and 192 kHz: the representable ITU weighting tab
 
 ## Development
 
-Install `requirements_dev.txt`, run `python -m pip install -e .` to build the bundled extension, then run `python -m pytest`. NumPy and mpmath are test dependencies only. Run `python benchmark.py` for scalar, waveform, meter, and WAV timings. See [verification and benchmark results](docs/verification.rst).
+Install `requirements_dev.txt` and run `python -m pytest`. NumPy and mpmath are test dependencies only. Run `python benchmark.py` for scalar, waveform, meter, and WAV timings. See [verification and benchmark results](docs/verification.rst).
