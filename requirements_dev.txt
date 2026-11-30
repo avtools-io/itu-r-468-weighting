@@ -4,6 +4,8 @@ coveralls
 isort
 matplotlib
 mypy
+mpmath
+numpy
 pytest
 pytest-cov
 sphinx
