@@ -23,6 +23,12 @@ All arguments are keyword-only. `frequency_hz` is finite and nonnegative. `refer
 
 The transfer function is derived from the circuit in [ITU-R BS.468-4 Figure 1a](https://www.itu.int/dms_pubrec/itu-r/rec/bs/R-REC-BS.468-4-198607-I!!PDF-E.pdf), including its unmodified **33.06 nF** capacitor and its 600 Ω source and load. The scalar evaluator uses exact rational component arithmetic for coefficients, then a 64-digit working context before returning a Python `float`. It does not round to the table or claim a proof of correct rounding for every input. The circuit as printed gives about +12.216734 dB at 6.3 kHz relative to 1 kHz, not exactly Table 1's +12.2 dB. The 2 kHz reference changes the overall gain only; it does not implement the [SMPTE RP 2054 loudness measurement](https://pub.smpte.org/latest/rp2054/rp2054-2010.pdf).
 
+### Filter response plots
+
+![BS.468-4 filter gain in decibels, normalized at 1 kHz and 2 kHz](images/filter_gain_db.png)
+
+![BS.468-4 linear amplitude gain, normalized at 1 kHz and 2 kHz](images/filter_gain.png)
+
 ### Updating from 2.x
 
 `r468(6300, "2khz", "factor")` becomes `r468(frequency_hz=6300, reference_hz=2000, unit="linear")`. `khz_option` and `returns` were removed. Gains now use exact reference normalization rather than legacy offsets, and DC in dB is now `-inf`, not `0.0`.
