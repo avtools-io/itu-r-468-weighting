@@ -8,9 +8,10 @@ from itu_r_468_weighting.filter import r468
 
 
 def render_response(*, unit, output_path):
-    # Sample densely near DC for the dB plot, where the gain falls to -inf.
+    # Match the original plot ranges and use denser sampling at low frequencies
+    # on the logarithmic dB plot. Both curves end at the original 24 kHz.
     if unit == "db":
-        frequencies = [25000 ** (i / 1200) for i in range(1201)]
+        frequencies = [10 * 2400 ** (i / 1200) for i in range(1201)]
     else:
         frequencies = range(0, 24001, 20)
     figure, axes = plt.subplots(figsize=(6.4, 4.8), dpi=100)
@@ -23,7 +24,7 @@ def render_response(*, unit, output_path):
 
     axes.set(xlabel="Frequency (Hz)", ylabel="Gain (dB)" if unit == "db" else "Gain")
     if unit == "db":
-        axes.set(xlim=(0, 25000), xticks=range(0, 25001, 5000), ylim=(-50, 20))
+        axes.set(xscale="symlog", xlim=(10, 100000), ylim=(-50, 20))
         axes.grid(True)
     axes.legend(loc="upper left")
     figure.savefig(output_path)
