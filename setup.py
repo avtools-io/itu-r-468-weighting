@@ -9,8 +9,8 @@ with open(path.join(here, "README.md"), encoding="utf-8") as f:
 
 setup(
     name="itu-r-468-weighting",
-    version="2.0.3",
-    description="A zero dependency Python ITU-R 468 noise weighting filter (1 kHz and 2 kHz)",
+    version="3.0.0",
+    description="ITU-R BS.468-4 audio noise weighting and quasi-peak metering",
     long_description=long_description,
     long_description_content_type="text/markdown",
     url="https://github.com/cinelexi/itu-r-468-weighting",
@@ -22,9 +22,9 @@ setup(
         "Topic :: Multimedia :: Sound/Audio :: Analysis",
         "License :: OSI Approved :: MIT License",
         "Programming Language :: Python :: 3",
-        "Programming Language :: Python :: 3.6",
+        "Programming Language :: Python :: 3.9",
     ],
     keywords="ITU-R BS.468-4 SMPTE RP 2054:2010 noise weighting filter",
     packages=find_packages(exclude=["tests"]),
-    python_requires=">=3.6",
+    python_requires=">=3.9",
 )
